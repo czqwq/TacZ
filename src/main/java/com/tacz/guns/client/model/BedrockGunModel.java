@@ -25,6 +25,7 @@ import com.tacz.guns.client.model.bedrock.BedrockPart;
 import com.tacz.guns.client.model.bedrock.ModelRendererWrapper;
 import com.tacz.guns.client.model.functional.*;
 import com.tacz.guns.client.model.listener.model.ModelAdditionalMagazineListener;
+import com.tacz.guns.client.renderer.scope.ScopeLensRenderer;
 import com.tacz.guns.client.resource.index.ClientAttachmentIndex;
 import com.tacz.guns.client.resource.pojo.display.gun.TextShow;
 import com.tacz.guns.client.resource.pojo.model.BedrockModelPOJO;
@@ -422,9 +423,9 @@ public class BedrockGunModel extends BedrockAnimatedModel {
      */
     private void renderUnaccelerated(PoseStack matrixStack, ItemDisplayContext transformType, RenderType renderType,
         int light, int overlay, float red, float green, float blue, float alpha, MultiBufferSource bufferSource) {
-        // 镜子需要先渲染，写入模板值
+        // Only the first-person attachment renderer writes a scope mask.
+        boolean firstPerson = transformType.firstPerson();
         ItemStack attachmentItem = currentAttachmentItem.get(AttachmentType.SCOPE);
-        IAttachment iAttachment = IAttachment.getIAttachmentOrNull(attachmentItem);
         if (scopePosPath != null && !isEmpty(attachmentItem)) {
             matrixStack.pushPose();
             for (BedrockPart bedrockPart : scopePosPath) {
@@ -440,39 +441,30 @@ public class BedrockGunModel extends BedrockAnimatedModel {
                 overlay,
                 bufferSource);
             matrixStack.popPose();
-            // 开启模板测试，因为镜内不渲染枪体
-            //
-            // 平台差异（1.7.10 的 stencil 从哪来，结论见 docs/review/r2/01-render-material.md、
-            // docs/review/r6/scope-thermal.md）：
-            // 1.7.10 的 Framebuffer 默认**不建** depth-stencil 附件
-            // （`ForgeHooksClient.stencilBits` 默认 0，见 build/rfg/.../ForgeHooksClient.java:317-341；
-            // `Framebuffer.createFramebuffer` 因此只挂 DEPTH_COMPONENT，见 Framebuffer.java:117-130）；
-            // 本工程在**运行期**由 client/renderer/scope/MainFramebufferStencil 补挂：每帧在
-            // ScopeLensRenderer#beginFrame()（renderWorld HEAD）检测主 FBO，没有 stencil 附件就用
-            // GL_DEPTH24_STENCIL8 renderbuffer 同时挂 DEPTH/STENCIL（等价 1.20 Forge
-            // RenderTarget#enableStencil），因此下面这段 stencilFunc/stencilOp 在支持的环境下
-            // 与上游 1.20 等效生效（组合镜镜内不渲染枪体）。
-            // 只有补挂失败才回退为「模板测试恒通过」的降级（GL<3.0 / core profile 光影 /
-            // OptiFine / 深度附件已被换成 texture / 光影包占用）：此时镜内仍能看到枪体 —— 有据降级，
-            // 不崩不刷屏；用 `-Dforge.forceDisplayStencil=true` 让 Forge 自己建也仍被识别为已就绪、不重复补挂。
-            if (iAttachment != null) {
-                Optional<ClientAttachmentIndex> attachmentIndex = TimelessAPI
-                    .getClientAttachmentIndex(iAttachment.getAttachmentId(attachmentItem));
-                attachmentIndex.ifPresent(index -> {
-                    if (index.isScope()) { // 组合镜
+        }
+
+        if (!firstPerson) {
+            super.render(matrixStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+            return;
+        }
+
+        try {
+            IAttachment attachment = IAttachment.getIAttachmentOrNull(attachmentItem);
+            if (scopePosPath != null && attachment != null && ScopeLensRenderer.isStencilAvailable()) {
+                TimelessAPI.getClientAttachmentIndex(attachment.getAttachmentId(attachmentItem))
+                    .filter(ClientAttachmentIndex::isScope)
+                    .ifPresent(index -> {
                         RenderHelperCompat.enableItemEntityStencilTest();
                         RenderSystem.stencilFunc(GL11.GL_GREATER, 127, 0xFF);
-                    }
-                });
+                    });
             }
+            RenderSystem.stencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
+            super.render(matrixStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+        } finally {
+            RenderHelperCompat.disableItemEntityStencilTest();
+            RenderSystem.clearStencil(0);
+            GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT);
         }
-        RenderSystem.stencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
-        super.render(matrixStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
-        RenderHelperCompat.disableItemEntityStencilTest();
-        RenderSystem.clearStencil(0);
-        // 移植说明：上游 RenderSystem.clear(mask, Minecraft.ON_OSX)，第二参数是「是否在 macOS 上额外检查 GL 错误」。
-        // 1.7.10 直接调 GL11.glClear。
-        GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT);
     }
 
     /**

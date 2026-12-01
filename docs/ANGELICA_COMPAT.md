@@ -389,3 +389,10 @@
 2. `A/com/gtnewhorizons/angelica/mixins/*.json` 的 `mixins`/`client` 列表**是空的**（只有 `package`/`refmap`/`injectors`），因此「`shaders` 包是否只在 `enableIris` 时应用」「`notfine` 包是否只在 `enableNotFineFeatures` 时应用」无法确认；本次按「默认开启」处理并标注。
 3. 未展开审阅的子包（与本仓重叠面小）：`mcpatcherforge/**`（CIT/CTM/CC，只影响原版方块与生物皮肤）、`dynamiclights/**`（只影响光照贴图）、`hudcaching/**` 的 `MixinGuiIngame*`、`celeritas/**` 的区块网格化。
 4. `AngelicaConfig` 只有部分字段被引用（`enableEntityBatching` / `enableTESRProviderDispatch` / `enableEntityShadowReplay` / `hudCachingActive` 默认值已确认），其余与本仓无关。
+
+### 第三人称瞄具与实体批处理
+
+1.20.1 的 BedrockGunModel#render（上游约 319–344 行）在绘制瞄具后用模板测试裁掉镜内枪身。
+1.7.10 的 BedrockAttachmentModel 仅在第一人称绘制目镜模板。第三人称、掉落物和 GUI
+仍绘制瞄具本体，但不再切换模板状态或清空模板缓冲。Angelica 的实体批处理因此无需为
+女仆等实体的持枪渲染提前清空。第一人称仍在模板附件可用时进行枪身裁剪。
