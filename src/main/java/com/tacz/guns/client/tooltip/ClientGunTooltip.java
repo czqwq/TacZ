@@ -9,6 +9,7 @@ import javax.annotation.Nullable;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.settings.GameSettings;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.ChatComponentTranslation;
@@ -17,8 +18,6 @@ import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.IChatComponent;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.StatCollector;
-
-import org.lwjgl.input.Keyboard;
 
 import com.google.common.collect.Lists;
 import com.tacz.guns.api.TimelessAPI;
@@ -357,9 +356,10 @@ public class ClientGunTooltip {
         if (shouldShow(GunTooltipPart.UPGRADES_TIP)) {
             // TODO(L2): 上游 client/tooltip/ClientGunTooltip.java:264 用
             // Component.keybind(RefitKey.REFIT_KEY.getName()) 渲染「当前绑定键」。1.7.10 没有 keybind 组件，
-            // 等价物是 Keyboard.getKeyName(KeyBinding#getKeyCode())（与 client/gui/overlay/InteractKeyTextOverlay
+            // 等价物是 GameSettings.getKeyDisplayString(KeyBinding#getKeyCode())（与
+            // client/gui/overlay/InteractKeyTextOverlay
             // 里同一个写法）。
-            String boundKey = Keyboard.getKeyName(RefitKey.REFIT_KEY.getKeyCode());
+            String boundKey = GameSettings.getKeyDisplayString(RefitKey.REFIT_KEY.getKeyCode());
             String keyName = (boundKey == null ? "" : boundKey).toUpperCase(Locale.ENGLISH);
             this.tips = new ChatComponentTranslation("tooltip.tacz.gun.tips", keyName).setChatStyle(
                 new ChatStyle().setColor(EnumChatFormatting.YELLOW)

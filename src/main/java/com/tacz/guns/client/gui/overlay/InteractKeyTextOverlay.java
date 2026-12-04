@@ -6,6 +6,7 @@ import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.settings.GameSettings;
 import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -16,7 +17,6 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 
 import org.apache.commons.lang3.StringUtils;
-import org.lwjgl.input.Keyboard;
 
 import com.tacz.guns.api.item.IAmmo;
 import com.tacz.guns.api.item.IAttachment;
@@ -42,8 +42,8 @@ import com.tacz.guns.mcshim.GuiGraphics;
  * <li>射线命中：{@code HitResult/BlockHitResult/EntityHitResult} → {@link MovingObjectPosition}
  * （{@code typeOfHit}、{@code blockX/Y/Z}、{@code entityHit}）。</li>
  * <li>方块：{@code BlockState} → {@link Block} + metadata（{@code World#getBlock/getBlockMetadata}）。</li>
- * <li>键名：{@code KeyMapping#getTranslatedKeyMessage().getString()} →
- * {@code Keyboard.getKeyName(KeyBinding#getKeyCode())}。</li>
+ * <li>键名：上游 {@code InteractKeyTextOverlay.java:66-77} 使用 {@code KeyMapping#getTranslatedKeyMessage()}。
+ * 1.7.10 用 {@link GameSettings#getKeyDisplayString(int)} 显示键盘和鼠标绑定。</li>
  * <li>{@code GunDisplayCaseSlotHelper#getSlot(BlockState, BlockPos, Vec3)} →
  * {@code GunDisplayCaseSlotHelper.getSlot(metadata, x, y, z, hitVec)}（1.7.10 用 metadata 表达方块属性、
  * 用三个 int 表达 BlockPos）。</li>
@@ -113,7 +113,7 @@ public class InteractKeyTextOverlay {
                     width,
                     height,
                     mc.fontRenderer,
-                    Keyboard.getKeyName(mc.gameSettings.keyBindUseItem.getKeyCode()),
+                    GameSettings.getKeyDisplayString(mc.gameSettings.keyBindUseItem.getKeyCode()),
                     filterHint);
             }
         }
@@ -173,7 +173,7 @@ public class InteractKeyTextOverlay {
      * {@code InteractKey.INTERACT_KEY} 在 1.7.10 是 {@code KeyBinding}。
      */
     private static String interactKeyName() {
-        return Keyboard.getKeyName(InteractKey.INTERACT_KEY.getKeyCode());
+        return GameSettings.getKeyDisplayString(InteractKey.INTERACT_KEY.getKeyCode());
     }
 
     private static void renderText(GuiGraphics graphics, int width, int height, FontRenderer font, String keyName,
