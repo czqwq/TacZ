@@ -58,7 +58,7 @@ import com.tacz.guns.client.gameplay.LocalPlayerUnload;
  * <tr>
  * <td>{@code aiStep()} 里 {@code LocalPlayer#setSprinting(Z)} 的 {@code @WrapOperation}</td>
  * <td>{@code onLivingUpdate} 里 {@code EntityPlayerSP#setSprinting(Z)} 的 {@code @Redirect}</td>
- * <td>1.7.10 用核心 Mixin 的 {@code @Redirect} 替代 MixinExtras；见下方「sprint 语义」</td>
+ * <td>1.7.10 优先用核心 Mixin {@code @Redirect}；若其他核心模组改写了这些调用，则在方法返回处回退处理</td>
  * </tr>
  * <tr>
  * <td>{@code respawn()} RETURN</td>
@@ -78,8 +78,11 @@ import com.tacz.guns.client.gameplay.LocalPlayerUnload;
  * </table>
  *
  * <p>
- * <b>sprint 语义</b>：{@code EntityPlayerSP#onLivingUpdate} 里有 <b>4 处</b>
- * {@code this.setSprinting(...)}（第 116/217/223/228 行），{@code @Redirect} 会对全部 4 处生效。
+ * <b>sprint 语义</b>：上游 {@code tmp/TACZ-1.20.1/src/main/java/com/tacz/guns/mixin/client/LocalPlayerMixin.java:132-139}
+ * 包装疾跑切换调用；1.7.10 的
+ * {@code EntityPlayerSP#onLivingUpdate} 在 {@code EntityPlayerSP.java:116/217/223/228} 调用
+ * {@code setSprinting}。某些核心模组会改写这些调用；启动日志曾显示目标方法中没有可匹配调用，
+ * 因此 Redirect 设为可选，并在 RETURN 处应用相同状态判定作为回退。
  * 这是安全的：{@code getProcessedSprintStatus(false)} 恒为 {@code false}
  * （见 {@code LocalPlayerSprint}：只有「未瞄准 && 未换弹 && !stopSprint」才可能返回 {@code true}），
  * 所以两处 {@code setSprinting(false)} 的语义不变，真正被改写的是两处
@@ -129,6 +132,10 @@ public abstract class LocalPlayerMixin implements IClientPlayerGunOperator {
     private final LocalPlayerShoot tac$shoot = new LocalPlayerShoot(tac$data, tac$player);
     @Unique
     private final LocalPlayerSprint tac$sprint = new LocalPlayerSprint(tac$data, tac$player);
+    @Unique
+    private boolean tac$sprintRedirectApplied;
+    @Unique
+    private boolean tac$sprintWasActiveBeforeVanilla;
 
     @Override
     public ShootResult shoot() {
@@ -214,6 +221,8 @@ public abstract class LocalPlayerMixin implements IClientPlayerGunOperator {
     public void onTickClientSide(CallbackInfo ci) {
         EntityPlayerSP player = (EntityPlayerSP) (Object) this;
         if (player.worldObj.isRemote) {
+            tac$sprintRedirectApplied = false;
+            tac$sprintWasActiveBeforeVanilla = player.isSprinting();
             tac$aim.tickAimingProgress();
             tac$crawl.tickCrawl();
             tac$data.tickStateLock();
@@ -222,21 +231,34 @@ public abstract class LocalPlayerMixin implements IClientPlayerGunOperator {
         }
     }
 
-    /**
-     * 1.7.10 对应上游 {@code aiStep} 里 {@code LocalPlayer#setSprinting(Z)} 的 {@code @WrapOperation}。
-     *
-     * <p>
-     * {@code @Redirect} 会覆盖 {@code EntityPlayerSP#onLivingUpdate} 里全部 4 处
-     * {@code setSprinting} 调用；语义安全性与理由见类 javadoc「sprint 语义」。
-     */
+    /** Primary path corresponding to the upstream sprint wrapper. */
     @Redirect(
+        require = 0,
         method = "onLivingUpdate",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/entity/EntityPlayerSP;setSprinting(Z)V"))
     public void swapSprintStatus(EntityPlayerSP player, boolean sprinting) {
+        tac$sprintRedirectApplied = true;
         if (sprinting) { // 用原始的输入尝试打断换弹
             tac$reload.cancelReload();
         }
         player.setSprinting(tac$sprint.getProcessedSprintStatus(sprinting));
+    }
+
+    /**
+     * Some 1.7.10 coremods rewrite {@code onLivingUpdate} before Mixin sees it, so its sprint calls can no longer
+     * match the redirect above. Apply the same filter after vanilla's update in that case to avoid a startup crash
+     * and retain the client sprint restriction.
+     */
+    @Inject(method = "onLivingUpdate", at = @At("RETURN"))
+    public void tacz$applySprintFallback(CallbackInfo ci) {
+        EntityPlayerSP player = (EntityPlayerSP) (Object) this;
+        if (player.worldObj.isRemote && !tac$sprintRedirectApplied) {
+            boolean sprinting = player.isSprinting();
+            if (sprinting && !tac$sprintWasActiveBeforeVanilla) {
+                tac$reload.cancelReload();
+            }
+            player.setSprinting(tac$sprint.getProcessedSprintStatus(sprinting));
+        }
     }
 
     @Override

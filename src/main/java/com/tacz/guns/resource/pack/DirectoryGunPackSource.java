@@ -1,5 +1,7 @@
 package com.tacz.guns.resource.pack;
 
+import java.io.BufferedInputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -19,7 +21,7 @@ import com.tacz.guns.GunMod;
  * <p>
  * 对应上游 1.20.1 中 {@code PathPackResources}（{@code SecureJar.from(gunPack.path)} 包装的目录）：
  * 参考 {@code tmp/TACZ-1.20.1/src/main/java/com/tacz/guns/resource/GunPackLoader.java:96-117}。
- * 1.7.10 没有 {@code SecureJar}，直接走 {@code java.nio.file}。
+ * 1.7.10 没有 {@code SecureJar}，扫描使用 {@code java.nio.file}，读取沿用原版目录资源包的文件流。
  */
 public final class DirectoryGunPackSource implements IGunPackSource {
 
@@ -69,7 +71,9 @@ public final class DirectoryGunPackSource implements IGunPackSource {
             return null;
         }
         try {
-            return Files.newInputStream(file);
+            // 1.7.10 的 Paulscode 用 interrupt() 唤醒声音线程。NIO 文件流会在中断时关闭通道，
+            // 导致 CodecJOrbis 读头失败并卡在 readAll()。沿用 FolderResourcePack.java:25-27 的文件流。
+            return new BufferedInputStream(new FileInputStream(file.toFile()));
         } catch (IOException exception) {
             GunMod.LOGGER.error("Failed to open gun pack file {} in {}", path, root, exception);
             return null;
