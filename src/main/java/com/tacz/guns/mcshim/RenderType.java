@@ -96,7 +96,7 @@ public class RenderType {
             texture,
             DefaultVertexFormat.NEW_ENTITY,
             VertexFormat.Mode.QUADS,
-            State.translucent(false, true));
+            State.translucentEntity());
     }
 
     /** 对应 1.20 {@code entityTranslucentCull}。 */
@@ -106,7 +106,7 @@ public class RenderType {
             texture,
             DefaultVertexFormat.NEW_ENTITY,
             VertexFormat.Mode.QUADS,
-            State.translucent(false, true));
+            State.translucentEntity());
     }
 
     /** 对应 1.20 {@code entityTranslucent(ResourceLocation)}。 */
@@ -121,7 +121,7 @@ public class RenderType {
             texture,
             DefaultVertexFormat.NEW_ENTITY,
             VertexFormat.Mode.QUADS,
-            State.translucent(false, false));
+            State.translucentEntity());
     }
 
     /** 对应 1.20 {@code entitySolid}（不透明、不裁剪、无 alpha 测试）。 */
@@ -747,6 +747,20 @@ public class RenderType {
             state.cull = cull;
             state.alphaTest = alphaTest;
             state.depthWrite = false;
+            return state;
+        }
+
+        /**
+         * 上游 tmp/minecraft-src-1.20.1/src/main/java/net/minecraft/client/renderer/RenderType.java:150-187
+         * 的三种实体透明材质均使用 COLOR_DEPTH_WRITE（builder 默认值见 :1291）。关闭深度写入会让后画的水面覆盖标靶。
+         * 1.7.10 用 alpha test 对应上游 shaders/core/rendertype_{item_,}entity_translucent{_cull,}.fsh:22-25
+         * 的透明像素丢弃，避免透明区域遮挡背景。混合因子对应同目录 RenderStateShard.java:75-84。
+         */
+        static State translucentEntity() {
+            State state = translucent(false, true);
+            state.depthWrite = true;
+            state.blendSrcAlpha = GL11.GL_ONE;
+            state.blendDstAlpha = GL11.GL_ONE_MINUS_SRC_ALPHA;
             return state;
         }
 
