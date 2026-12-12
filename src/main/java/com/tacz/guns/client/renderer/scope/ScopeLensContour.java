@@ -19,7 +19,8 @@ import cpw.mods.fml.relauncher.SideOnly;
 /**
  * 上游 ScopeLensContour.java:49-143 的 ocular mask + RGBA8 JFA+1。
  *
- * <p>1.7.10 没有 TextureTarget/ShaderInstance，改用 GL30 FBO 和 GLSL 120。
+ * <p>
+ * 1.7.10 没有 TextureTarget/ShaderInstance，改用 GL30 FBO 和 GLSL 120。
  * 上游 scope_lens_seed.fsh:14、scope_lens_distance.fsh:20 的 texelFetch
  * 改为 NEAREST 纹理的像素中心 texture2D；打包字节、逻辑像素网格、底部原点与距离归一化不变。
  * mask 只读借来的 capture 模板；颜色使用独立纹理，避免改写 capture 的场景快照。
@@ -116,8 +117,11 @@ final class ScopeLensContour {
     /** 上游 prepare:49-127；调用方已捕获模板，传入相应的 depth-stencil renderbuffer。 */
     static Lookup prepare(int ocularFramebuffer, int depthStencilRenderbuffer, int stencil, int screenWidth,
         int screenHeight, float minU, float minV, float maxU, float maxV) {
-        if (failed || maskProgram == 0 || seedProgram == 0 || distanceProgram == 0
-            || ocularFramebuffer <= 0 || depthStencilRenderbuffer <= 0) return null;
+        if (failed || maskProgram == 0
+            || seedProgram == 0
+            || distanceProgram == 0
+            || ocularFramebuffer <= 0
+            || depthStencilRenderbuffer <= 0) return null;
         int x = (int) Math.max(0, Math.min(screenWidth, Math.floor((double) minU * screenWidth) - 2));
         int y = (int) Math.max(0, Math.min(screenHeight, Math.floor((double) minV * screenHeight) - 2));
         int right = (int) Math.max(0, Math.min(screenWidth, Math.ceil((double) maxU * screenWidth) + 2));
@@ -142,12 +146,19 @@ final class ScopeLensContour {
             GL11.glColorMask(true, true, true, true);
             MASK.bind();
             // 同一 packed renderbuffer 同时附着 depth/stencil；只有模板测试，绝不写入。
-            GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_RENDERBUFFER,
+            GL30.glFramebufferRenderbuffer(
+                GL30.GL_FRAMEBUFFER,
+                GL30.GL_DEPTH_ATTACHMENT,
+                GL30.GL_RENDERBUFFER,
                 depthStencilRenderbuffer);
-            GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER,
+            GL30.glFramebufferRenderbuffer(
+                GL30.GL_FRAMEBUFFER,
+                GL30.GL_STENCIL_ATTACHMENT,
+                GL30.GL_RENDERBUFFER,
                 depthStencilRenderbuffer);
             try {
-                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) return unavailable();
+                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE)
+                    return unavailable();
                 GL11.glViewport(0, 0, screenWidth, screenHeight);
                 GL11.glEnable(GL11.GL_SCISSOR_TEST);
                 GL11.glScissor(x, y, width, height);
@@ -164,7 +175,11 @@ final class ScopeLensContour {
             } finally {
                 MASK.bind();
                 GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_RENDERBUFFER, 0);
-                GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_STENCIL_ATTACHMENT, GL30.GL_RENDERBUFFER, 0);
+                GL30.glFramebufferRenderbuffer(
+                    GL30.GL_FRAMEBUFFER,
+                    GL30.GL_STENCIL_ATTACHMENT,
+                    GL30.GL_RENDERBUFFER,
+                    0);
             }
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glDisable(GL11.GL_STENCIL_TEST);
@@ -194,7 +209,8 @@ final class ScopeLensContour {
         return null;
     }
 
-    private static void flood(int source, int destination, int width, int height, int pixelWidth, int pixelHeight, int step) {
+    private static void flood(int source, int destination, int width, int height, int pixelWidth, int pixelHeight,
+        int step) {
         TARGETS[destination].bind();
         GL11.glViewport(0, 0, width, height);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, TARGETS[source].texture);
@@ -234,6 +250,7 @@ final class ScopeLensContour {
     record Lookup(int texture, int x, int y, int width, int height, int mapWidth, int mapHeight) {}
 
     private static final class Target {
+
         private int framebuffer;
         private int texture;
         private int width;
@@ -249,8 +266,16 @@ final class ScopeLensContour {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, targetWidth, targetHeight, 0,
-                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL11.GL_RGBA8,
+                targetWidth,
+                targetHeight,
+                0,
+                GL11.GL_RGBA,
+                GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
             bind();
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, texture, 0);
             if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) return false;

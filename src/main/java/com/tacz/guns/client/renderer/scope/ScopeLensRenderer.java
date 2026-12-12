@@ -15,8 +15,8 @@ import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraftforge.client.MinecraftForgeClient;
 
@@ -840,11 +840,16 @@ public final class ScopeLensRenderer {
     private static void drawLensWithStencil(Lens lens, int width, int height, int mainColorTexture) {
         CaptureStencil stencil = lens.captureStencil;
         // 上游 ScopeLensRenderer.java:173-179：轮廓必须在 capture target 挂上主颜色之前准备。
-        ScopeLensContour.Lookup contour = lens.config.hasEdgeEffects()
-            ? ScopeLensContour.prepare(stencil.framebuffer, stencil.renderbuffer, lens.stencil, width, height,
-                lens.centerU - lens.radiusU, lens.centerV - lens.radiusV,
-                lens.centerU + lens.radiusU, lens.centerV + lens.radiusV)
-            : null;
+        ScopeLensContour.Lookup contour = lens.config.hasEdgeEffects() ? ScopeLensContour.prepare(
+            stencil.framebuffer,
+            stencil.renderbuffer,
+            lens.stencil,
+            width,
+            height,
+            lens.centerU - lens.radiusU,
+            lens.centerV - lens.radiusV,
+            lens.centerU + lens.radiusU,
+            lens.centerV + lens.radiusV) : null;
         if (!stencilPathLogged) {
             stencilPathLogged = true;
             GunMod.LOGGER.debug(
@@ -1330,9 +1335,15 @@ public final class ScopeLensRenderer {
         program.set2f("LensCenter", lens.centerU, lens.centerV);
         program.set2f("LensRadius", lens.radiusU, lens.radiusV);
         program.set1i("ContourReady", contour == null ? 0 : 1);
-        program.set4f("ContourRect", contour == null ? 0 : contour.x(), contour == null ? 0 : contour.y(),
-            contour == null ? width : contour.width(), contour == null ? height : contour.height());
-        program.set2f("ContourSize", contour == null ? width : contour.mapWidth(),
+        program.set4f(
+            "ContourRect",
+            contour == null ? 0 : contour.x(),
+            contour == null ? 0 : contour.y(),
+            contour == null ? width : contour.width(),
+            contour == null ? height : contour.height());
+        program.set2f(
+            "ContourSize",
+            contour == null ? width : contour.mapWidth(),
             contour == null ? height : contour.mapHeight());
         ScopeLensConfig config = lens.config;
         program.set1f("Distortion", config.getDistortion());
@@ -1501,8 +1512,12 @@ public final class ScopeLensRenderer {
             try {
                 // 上游 :197-201：材质 setup 之后重绑 target，不能让输出状态覆盖镜片的目标。
                 GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, stencil.framebuffer);
-                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, mainColorTexture, 0);
+                GL30.glFramebufferTexture2D(
+                    GL30.GL_FRAMEBUFFER,
+                    GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D,
+                    mainColorTexture,
+                    0);
                 GL11.glEnable(GL11.GL_STENCIL_TEST);
                 GL11.glStencilFunc(GL11.GL_EQUAL, lens.stencil, 0xFF);
                 GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
@@ -1578,7 +1593,8 @@ public final class ScopeLensRenderer {
         GL11.glMatrixMode(GL11.GL_TEXTURE);
         GL11.glPushMatrix();
         try {
-            if (vertices.format().hasLightmap()) {
+            if (vertices.format()
+                .hasLightmap()) {
                 Minecraft.getMinecraft().entityRenderer.enableLightmap(ClientTickHelper.getPartialTick());
             } else {
                 GL11.glDisable(GL11.GL_TEXTURE_2D);

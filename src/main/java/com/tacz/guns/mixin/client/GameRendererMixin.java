@@ -84,8 +84,9 @@ public abstract class GameRendererMixin {
      * 上游 1.20.1 无此循环；每个眼睛的世界投影/深度必须各自收集热源，不能依赖前一眼是否画过镜片。
      * HEAD 的初始化保留，使首次补挂 depth-stencil 发生在原版清深度之前。
      */
-    @Inject(method = "renderWorld", at = @At(value = "INVOKE",
-        target = "Lnet/minecraft/client/renderer/EntityRenderer;setupCameraTransform(FI)V"))
+    @Inject(
+        method = "renderWorld",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;setupCameraTransform(FI)V"))
     private void tacz$beginScopeEye(float partialTicks, long finishTimeNano, CallbackInfo ci) {
         ScopeLensRenderer.beginFrame();
     }

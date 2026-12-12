@@ -559,8 +559,10 @@ public class ScopeThermalRenderer {
             // 上游 ScopeThermalRenderer.java:125-127：只接受完整尺寸的场景目标。
             // 本移植通过 main 对象拷贝深度，因此还必须确认当前实际绘制的就是该目标。
             if (previousDrawFramebuffer == 0 || previousDrawFramebuffer != main.framebufferObject
-                || viewport.get(0) != 0 || viewport.get(1) != 0
-                || viewport.get(2) != width || viewport.get(3) != height) {
+                || viewport.get(0) != 0
+                || viewport.get(1) != 0
+                || viewport.get(2) != width
+                || viewport.get(3) != height) {
                 notReadyReason = "unsupported scene framebuffer or viewport";
                 return;
             }

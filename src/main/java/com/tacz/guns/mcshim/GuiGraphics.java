@@ -314,18 +314,40 @@ public class GuiGraphics {
      * 不是贴图尺寸；图集仍按 256×256 取样。GunSmithTableScreen.java:854 用 (96,107,112,19)
      * 取材料面板边框，不能把整张按钮图集拉伸到空筛选提示页。
      */
-    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int sliceSize,
-        int uWidth, int vHeight, int uOffset, int vOffset) {
+    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int sliceSize, int uWidth,
+        int vHeight, int uOffset, int vOffset) {
         blitNineSliced(
-            texture, x, y, width, height, sliceSize, sliceSize, sliceSize, sliceSize,
-            uWidth, vHeight, uOffset, vOffset);
+            texture,
+            x,
+            y,
+            width,
+            height,
+            sliceSize,
+            sliceSize,
+            sliceSize,
+            sliceSize,
+            uWidth,
+            vHeight,
+            uOffset,
+            vOffset);
     }
 
     public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int sliceWidth,
         int sliceHeight, int uWidth, int vHeight, int uOffset, int vOffset) {
         blitNineSliced(
-            texture, x, y, width, height, sliceWidth, sliceHeight, sliceWidth, sliceHeight,
-            uWidth, vHeight, uOffset, vOffset);
+            texture,
+            x,
+            y,
+            width,
+            height,
+            sliceWidth,
+            sliceHeight,
+            sliceWidth,
+            sliceHeight,
+            uWidth,
+            vHeight,
+            uOffset,
+            vOffset);
     }
 
     /**
@@ -346,13 +368,29 @@ public class GuiGraphics {
             blit(texture, x, y, uOffset, vOffset, width, height);
         } else if (height == vHeight) {
             blit(texture, x, y, uOffset, vOffset, left, height);
-            blitRepeating(texture, x + left, y, width - right - left, height,
-                uOffset + left, vOffset, uWidth - right - left, vHeight);
+            blitRepeating(
+                texture,
+                x + left,
+                y,
+                width - right - left,
+                height,
+                uOffset + left,
+                vOffset,
+                uWidth - right - left,
+                vHeight);
             blit(texture, x + width - right, y, uOffset + uWidth - right, vOffset, right, height);
         } else if (width == uWidth) {
             blit(texture, x, y, uOffset, vOffset, width, top);
-            blitRepeating(texture, x, y + top, width, height - bottom - top,
-                uOffset, vOffset + top, uWidth, vHeight - bottom - top);
+            blitRepeating(
+                texture,
+                x,
+                y + top,
+                width,
+                height - bottom - top,
+                uOffset,
+                vOffset + top,
+                uWidth,
+                vHeight - bottom - top);
             blit(texture, x, y + height - bottom, uOffset, vOffset + vHeight - bottom, width, bottom);
         } else {
             int innerWidth = width - right - left;
@@ -360,20 +398,48 @@ public class GuiGraphics {
             int sourceInnerWidth = uWidth - right - left;
             int sourceInnerHeight = vHeight - bottom - top;
             blit(texture, x, y, uOffset, vOffset, left, top);
-            blitRepeating(texture, x + left, y, innerWidth, top,
-                uOffset + left, vOffset, sourceInnerWidth, top);
+            blitRepeating(texture, x + left, y, innerWidth, top, uOffset + left, vOffset, sourceInnerWidth, top);
             blit(texture, x + width - right, y, uOffset + uWidth - right, vOffset, right, top);
             blit(texture, x, y + height - bottom, uOffset, vOffset + vHeight - bottom, left, bottom);
-            blitRepeating(texture, x + left, y + height - bottom, innerWidth, bottom,
-                uOffset + left, vOffset + vHeight - bottom, sourceInnerWidth, bottom);
-            blit(texture, x + width - right, y + height - bottom,
-                uOffset + uWidth - right, vOffset + vHeight - bottom, right, bottom);
-            blitRepeating(texture, x, y + top, left, innerHeight,
-                uOffset, vOffset + top, left, sourceInnerHeight);
-            blitRepeating(texture, x + left, y + top, innerWidth, innerHeight,
-                uOffset + left, vOffset + top, sourceInnerWidth, sourceInnerHeight);
-            blitRepeating(texture, x + width - right, y + top, right, innerHeight,
-                uOffset + uWidth - right, vOffset + top, right, sourceInnerHeight);
+            blitRepeating(
+                texture,
+                x + left,
+                y + height - bottom,
+                innerWidth,
+                bottom,
+                uOffset + left,
+                vOffset + vHeight - bottom,
+                sourceInnerWidth,
+                bottom);
+            blit(
+                texture,
+                x + width - right,
+                y + height - bottom,
+                uOffset + uWidth - right,
+                vOffset + vHeight - bottom,
+                right,
+                bottom);
+            blitRepeating(texture, x, y + top, left, innerHeight, uOffset, vOffset + top, left, sourceInnerHeight);
+            blitRepeating(
+                texture,
+                x + left,
+                y + top,
+                innerWidth,
+                innerHeight,
+                uOffset + left,
+                vOffset + top,
+                sourceInnerWidth,
+                sourceInnerHeight);
+            blitRepeating(
+                texture,
+                x + width - right,
+                y + top,
+                right,
+                innerHeight,
+                uOffset + uWidth - right,
+                vOffset + top,
+                right,
+                sourceInnerHeight);
         }
     }
 
@@ -381,8 +447,8 @@ public class GuiGraphics {
      * 上游 GuiGraphics.java:433-460 的平铺：以 Divisor.java:14-44 相同的余数分配方式均匀切片，
      * 每片从源区域中央裁取，保持像素比例。1.7.10 没有 Divisor，直接在循环中分配余数。
      */
-    public void blitRepeating(ResourceLocation texture, int x, int y, int width, int height, int uOffset,
-        int vOffset, int uWidth, int vHeight) {
+    public void blitRepeating(ResourceLocation texture, int x, int y, int width, int height, int uOffset, int vOffset,
+        int uWidth, int vHeight) {
         if (width <= 0 || height <= 0 || uWidth <= 0 || vHeight <= 0) {
             return;
         }
@@ -406,8 +472,14 @@ public class GuiGraphics {
                     yRemainder -= rows;
                     tileHeight++;
                 }
-                blit(texture, drawX, drawY, uOffset + (uWidth - tileWidth) / 2,
-                    vOffset + (vHeight - tileHeight) / 2, tileWidth, tileHeight);
+                blit(
+                    texture,
+                    drawX,
+                    drawY,
+                    uOffset + (uWidth - tileWidth) / 2,
+                    vOffset + (vHeight - tileHeight) / 2,
+                    tileWidth,
+                    tileHeight);
                 drawY += tileHeight;
             }
             drawX += tileWidth;
