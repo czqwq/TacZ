@@ -705,8 +705,6 @@ public class CreativePackFilters {
             RenderSystem.enableBlend();
             GuiGraphics graphics = GuiGraphics.create();
             // 1.7.10：整块贴原版左侧选项卡 sprite（28×32），不再做上游 1.20 的九宫格拉伸
-            // （{@code mcshim.GuiGraphics#blitNineSliced} 的 10 参重载本身就退化为「整图拉伸」，
-            // 语义与 1.20 对不上，见该类 javadoc 的降级点说明）。
             // **1.7.10 修正（P2，命中区/尺寸）**：原先把 32px 高的 sprite 从 `y-3` 起画，
             // 而按钮命中矩形是 `(x, y, 32, 26)`，于是
             // ① 选项卡可见的上下各 3px 不可点、右侧多出 4px 空白可点区；

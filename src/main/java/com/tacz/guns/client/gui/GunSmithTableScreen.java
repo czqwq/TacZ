@@ -868,6 +868,7 @@ public class GunSmithTableScreen extends GuiContainer {
                     .drawString(font, line, this.guiLeft + 240 - font.getStringWidth(line) / 2, hintY, 0x444444, false);
                 hintY += font.FONT_HEIGHT + 2;
             }
+            this.renderButtonTooltips(graphics, mouseX, mouseY);
             return;
         }
         if (this.selectedType != null) {
@@ -907,6 +908,16 @@ public class GunSmithTableScreen extends GuiContainer {
         if (this.selectedRecipeList != null && !this.selectedRecipeList.isEmpty()) {
             renderIngredient(graphics);
         }
+        this.renderButtonTooltips(graphics, mouseX, mouseY);
+        this.renderIngredientTooltip(graphics, mouseX, mouseY);
+    }
+
+    /**
+     * 上游 client/gui/components/FlatColorButton.java:58 在按钮渲染中绘制提示。1.7.10 将提示
+     * 推迟到所有控件绘制结束，因此空筛选页也要走这里，不能在提示绘制前提前返回。
+     */
+    private void renderButtonTooltips(GuiGraphics graphics, int mouseX, int mouseY) {
+        FontRenderer font = this.fontRendererObj;
         for (GuiButton widget : new ArrayList<>(this.buttonList)) {
             if (widget instanceof ResultButton resultButton) {
                 resultButton.renderTooltips(stack -> graphics.renderTooltip(font, stack, mouseX, mouseY));
@@ -918,7 +929,6 @@ public class GunSmithTableScreen extends GuiContainer {
                     .renderTooltip(components -> graphics.renderComponentTooltip(font, components, mouseX, mouseY));
             }
         }
-        this.renderIngredientTooltip(graphics, mouseX, mouseY);
     }
 
     private void renderPackInfo(GuiGraphics gui, GunSmithTableRecipe recipe) {

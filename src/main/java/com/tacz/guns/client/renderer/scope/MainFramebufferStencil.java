@@ -135,19 +135,19 @@ final class MainFramebufferStencil {
 
     /** 主 FBO 当前是否有 stencil 附件（查询前临时绑定主 FBO，结束恢复）。 */
     private static boolean hasStencilAttachment(Framebuffer main) {
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        boolean rebind = previousFramebuffer != main.framebufferObject;
+        int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        boolean rebind = previousDraw != main.framebufferObject;
         if (rebind) {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main.framebufferObject);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, main.framebufferObject);
         }
         try {
             return GL30.glGetFramebufferAttachmentParameteri(
-                GL30.GL_FRAMEBUFFER,
+                GL30.GL_DRAW_FRAMEBUFFER,
                 GL30.GL_STENCIL_ATTACHMENT,
                 GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL11.GL_NONE;
         } finally {
             if (rebind) {
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
             }
         }
     }
@@ -162,16 +162,17 @@ final class MainFramebufferStencil {
         if (width <= 0 || height <= 0) {
             return;
         }
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        // 1.7.10 侧直接操作 GL：READ/DRAW 可分离，不能只记 DRAW 后把两个绑定都覆盖掉。
+        // 与上游 ScopeLensRenderer.java:98,123-124 的分别还原规则一致。
+        int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int previousRenderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         int previousStencilWriteMask = GL11.glGetInteger(GL11.GL_STENCIL_WRITEMASK);
         int previousClearStencil = GL11.glGetInteger(GL11.GL_STENCIL_CLEAR_VALUE);
         int renderbuffer = -1;
         boolean handedOver = false;
         try {
-            if (previousFramebuffer != main.framebufferObject) {
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main.framebufferObject);
-            }
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, main.framebufferObject);
             // 二次确认：这期间可能有别的模组补过；已有 stencil 就不要再动。
             int stencilType = GL30.glGetFramebufferAttachmentParameteri(
                 GL30.GL_FRAMEBUFFER,
@@ -247,7 +248,8 @@ final class MainFramebufferStencil {
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, previousRenderbuffer);
             GL11.glStencilMask(previousStencilWriteMask);
             GL11.glClearStencil(previousClearStencil);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
         }
     }
 

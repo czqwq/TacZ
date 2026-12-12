@@ -203,6 +203,12 @@ public class ScopeThermalRenderer {
             GL20.glDeleteProgram(program);
             program = 0;
         }
+        // 1.7.10 的遮罩仍用固定管线矩阵/Tessellator；镜片禁用时不能留下独立的 core-profile 热掩膜。
+        // 上游 ScopeThermalRenderer.java:157-184 使用 RenderSystem/VBO，不受此平台限制。
+        if (ScopeLensRenderer.isCoreProfile()) {
+            notReadyReason = "OpenGL core profile does not support the fixed-function thermal mask";
+            return;
+        }
         program = ScopeLensProgram.compileRaw(
             MASK_VERTEX_SOURCE,
             MASK_FRAGMENT_SOURCE,
@@ -243,6 +249,10 @@ public class ScopeThermalRenderer {
     private static boolean computeEnabled() {
         Minecraft mc = Minecraft.getMinecraft();
         EntityPlayerSP player = mc.thePlayer;
+        if (ScopeLensRenderer.isCoreProfile()) {
+            notReadyReason = "OpenGL core profile does not support the fixed-function thermal mask";
+            return false;
+        }
         if (program == 0) {
             notReadyReason = "thermal mask shader failed to compile (see earlier GLSL error log)";
             return false;
@@ -537,13 +547,29 @@ public class ScopeThermalRenderer {
         // r6-2（方案 a）：主 framebuffer 的深度在 1.7.10 是 renderbuffer（Framebuffer.java:108-130），
         // 既不能直接采样、也不该长期挂到第二个 FBO（Angelica/驱动行为不可控）。改为每帧用
         // glBlitFramebuffer 把场景深度拷进本类自己的 depth texture（renderbuffer→texture 的深度 blit
-        // 是 GL3.0 核心功能），这样遮罩盒子的深度测试与场景严格对齐。blit 失败时仍然继续渲染
-        // （遮罩无遮挡、可接受的降级），不静默整条 pass 失效。
+        // 是 GL3.0 核心功能），这样遮罩盒子的深度测试与场景严格对齐。无法拷贝或借用深度时，
+        // 与上游 ScopeThermalRenderer.java:125-135,154-156 一样保持未就绪，不能产生隔墙热源。
         boolean matricesPushed = false;
         try (ScopeLensRenderer.RenderState ignored = new ScopeLensRenderer.RenderState()) {
             // 记住当前绑定的 FBO（Angelica 可能把主 framebuffer 绑在 0 以外的 id 上），
             // 结束时恢复它，而不是硬编码回 0。
             int previousDrawFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+            IntBuffer viewport = BufferUtils.createIntBuffer(16);
+            GL11.glGetInteger(GL11.GL_VIEWPORT, viewport);
+            // 上游 ScopeThermalRenderer.java:125-127：只接受完整尺寸的场景目标。
+            // 本移植通过 main 对象拷贝深度，因此还必须确认当前实际绘制的就是该目标。
+            if (previousDrawFramebuffer == 0 || previousDrawFramebuffer != main.framebufferObject
+                || viewport.get(0) != 0 || viewport.get(1) != 0
+                || viewport.get(2) != width || viewport.get(3) != height) {
+                notReadyReason = "unsupported scene framebuffer or viewport";
+                return;
+            }
+            // 上游 :128-135 要求可用的场景深度；必须在绑定遮罩目标之前探测主目标。
+            DepthAttachment mainDepth = resolveSceneDepth(main);
+            if (mainDepth == null) {
+                notReadyReason = "scene framebuffer has no usable depth attachment";
+                return;
+            }
             ensureTarget(width, height);
             if (framebuffer < 0) {
                 notReadyReason = "thermal mask framebuffer/texture creation failed";
@@ -557,23 +583,23 @@ public class ScopeThermalRenderer {
                 }
                 return;
             }
-            // 主 framebuffer 的深度附件探测必须在绑定本类 FBO **之前**做：glGetFramebufferAttachmentParameteri
-            // 查询的是当前绑定的 DRAW framebuffer，绑定后再查会查到自己（旧实现的兜底因此永远借不到主深度）。
-            DepthAttachment mainDepth = resolveSceneDepth(main);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
             GL11.glViewport(0, 0, width, height);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             // 遮罩目标没有 stencil 附件；上游同样在遮罩 pass 开头显式关掉模板测试。
             GL11.glDisable(GL11.GL_STENCIL_TEST);
+            // 上游 :138-149 在 clear 前打开全部颜色通道；1.7.10 的 anaglyph pass 会留下分眼写掩码。
+            GL11.glColorMask(true, true, true, true);
             GL11.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
             // 深度也要清：blit 失败时 depth texture 不能是未定义内容，否则热源盒子会被随机遮挡。
+            GL11.glClearDepth(1.0);
             GL11.glDepthMask(true);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
             // 场景深度：优先 方案 a（blit 到自己的 depth texture）；失败再退回「临时借用主 FBO 深度附件」。
             boolean depthBlitted = blitSceneDepth(main, width, height);
             DepthAttachment borrowedDepth = null;
             depthBorrowed = false;
-            if (!depthBlitted && mainDepth != null) {
+            if (!depthBlitted) {
                 borrowedDepth = mainDepth;
                 attachSceneDepth(borrowedDepth.type(), borrowedDepth.object(), borrowedDepth.level());
                 depthBorrowed = true;
@@ -598,6 +624,10 @@ public class ScopeThermalRenderer {
                         notReadyReason);
                 }
                 GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousDrawFramebuffer);
+                return;
+            }
+            if (!depthBlitted) {
+                notReadyReason = "scene depth could neither be copied nor borrowed";
                 return;
             }
             // 用录制时的投影/模型视图重放一遍，保证遮罩与场景深度对齐。
@@ -649,7 +679,7 @@ public class ScopeThermalRenderer {
                     "TACZ: thermal mask pass ACTIVE: {}x{}, sceneDepth={}, maskBuffers={}",
                     width,
                     height,
-                    depthBlitted ? "blit-ok" : "blit-FAILED (no occlusion)",
+                    borrowedDepth == null ? "blit-ok" : "borrowed",
                     ACTIVE.size());
             }
         } finally {
@@ -665,7 +695,9 @@ public class ScopeThermalRenderer {
             // （下次尺寸变化/主 FBO 重建会留下悬空附件）；摘掉后立即重挂自己的 depth texture。
             if (depthBorrowed) {
                 depthBorrowed = false;
-                int bound = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+                // RenderState 已恢复调用方状态；摘附件时仍要分别保留 READ/DRAW。
+                int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+                int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
                 if (framebuffer >= 0) {
                     GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
                     GL30.glFramebufferRenderbuffer(
@@ -680,7 +712,8 @@ public class ScopeThermalRenderer {
                         depthTexture,
                         0);
                 }
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, bound);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
             }
             for (BufferBuilder builder : ACTIVE.values()) {
                 BufferBuilder.RenderedBuffer buffer = builder.end();
@@ -742,8 +775,7 @@ public class ScopeThermalRenderer {
             if (!depthBlitWarned) {
                 depthBlitWarned = true;
                 GunMod.LOGGER.warn(
-                    "TACZ: thermal mask scene-depth blit FAILED (GL error 0x{}); the heat boxes will not be "
-                        + "occluded by world geometry (thermal palette itself still works). "
+                    "TACZ: thermal mask scene-depth blit FAILED (GL error 0x{}); trying the live depth attachment. "
                         + "mainFramebuffer={}, main.depthBuffer={}, ours={}x{}",
                     Integer.toHexString(error),
                     mainFramebuffer,

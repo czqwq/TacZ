@@ -80,6 +80,17 @@ public abstract class GameRendererMixin {
     }
 
     /**
+     * 1.7.10 EntityRenderer.java:1215-1240 在一次 renderWorld 内分别绘制 anaglyph 两眼。
+     * 上游 1.20.1 无此循环；每个眼睛的世界投影/深度必须各自收集热源，不能依赖前一眼是否画过镜片。
+     * HEAD 的初始化保留，使首次补挂 depth-stencil 发生在原版清深度之前。
+     */
+    @Inject(method = "renderWorld", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/EntityRenderer;setupCameraTransform(FI)V"))
+    private void tacz$beginScopeEye(float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        ScopeLensRenderer.beginFrame();
+    }
+
+    /**
      * <b>有意保持注释、不启用</b>：{@code renderHand} HEAD 版的镜片绘制（上游 shader 路径挂点）。
      * 1.7.10 无 shader 路径；且 {@code ScopeLensRenderer.render()} 不清理 {@code LENSES}
      * （ScopeLensRenderer.java:131），与 {@link #tacz$drawVanillaScopeLenses} 同时启用会双绘 +

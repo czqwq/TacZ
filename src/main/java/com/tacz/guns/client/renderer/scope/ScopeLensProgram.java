@@ -64,11 +64,9 @@ final class ScopeLensProgram {
      * <ol>
      * <li>{@code out vec4 fragColor} → {@code gl_FragColor}。</li>
      * <li>{@code texture(sampler, uv)} → {@code texture2D(sampler, uv)}。</li>
-     * <li>{@code distanceToEdge} 里 {@code ContourReady != 0} 的分支（用 {@code texelFetch} 读 JFA 轮廓图）
-     * <b>整体删除</b>，只保留上游同函数里的 <b>椭圆近似</b>分支 —— 这段分支本来就是上游为
-     * 「shader/资源失败」准备的兜底（见上游 scope_lens.fsh:53-55 注释
-     * "Shader/resource failures retain the previous elliptical approximation"）。
-     * 引发它不可用的原因与后续接线见 {@link ScopeLensContour} 类注释。</li>
+     * <li>上游 distanceToEdge:57-69 的 texelFetch 改为 NEAREST + 像素中心 texture2D。
+     * 轮廓 target 与上游一样是固定 512 方形 RGBA8，ContourSize 仍表示有效逻辑尺寸；
+     * 坐标字节打包、屏幕距离与短半轴归一化保持不变。失败时仍走上游椭圆近似。</li>
      * </ol>
      */
     static final String FRAGMENT_SOURCE = """
@@ -121,14 +119,20 @@ final class ScopeLensProgram {
             return mix(yellow, vec3(1.0), (heat - 0.85) / 0.15);
         }
 
-        // GLSL 120: upstream's texelFetch/JFA contour branch is removed; only the elliptical
-        // approximation is kept -- it is upstream's own fallback path (scope_lens.fsh:53-55).
-        // IMPORTANT: this whole shader source must stay PURE ASCII. LWJGL2 hands GL the source as
-        // bytes; a non-ASCII comment corrupts the token stream and the driver reports its error on
-        // the FOLLOWING line (that is exactly how the Chinese comment here once broke line 51).
-        // Chinese explanations belong in this class' Java javadoc, never inside the string.
+        // Upstream scope_lens.fsh:51-69, with exact NEAREST texel-centre addressing for GLSL 120.
         float distanceToEdge(vec2 uv) {
-            return 1.0 - clamp(length((uv - LensCenter) / max(LensRadius, vec2(0.00001))), 0.0, 1.0);
+            if (ContourReady == 0) {
+                return 1.0 - clamp(length((uv - LensCenter) / max(LensRadius, vec2(0.00001))), 0.0, 1.0);
+            }
+            vec2 cellSize = ContourRect.zw / ContourSize;
+            vec2 cell = clamp(floor((gl_FragCoord.xy - ContourRect.xy) / cellSize),
+                    vec2(0.0), ContourSize - 1.0);
+            vec4 bytes = floor(texture2D(Sampler2, (cell + 0.5) / vec2(512.0)) * 255.0 + 0.5);
+            vec2 seed = vec2(bytes.r * 256.0 + bytes.g, bytes.b * 256.0 + bytes.a) - 1.0;
+            if (seed.x < 0.0) return 1e6;
+            vec2 exterior = ContourRect.xy + (seed + 0.5) * cellSize;
+            float pixels = max(length(gl_FragCoord.xy - exterior) - 0.5 * min(cellSize.x, cellSize.y), 0.0);
+            return pixels / max(min(LensRadius.x * ScreenSize.x, LensRadius.y * ScreenSize.y), 1.0);
         }
 
         void main() {

@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraftforge.client.MinecraftForgeClient;
 
@@ -28,6 +29,7 @@ import org.lwjgl.opengl.EXTPackedDepthStencil;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
@@ -538,6 +540,11 @@ public final class ScopeLensRenderer {
 
         // 上游 capture:99-104,128：blit 模板前保存并关闭 scissor —— scissor 开着时 glBlitFramebuffer 会被裁掉，
         // 模板副本残缺 ⇒ 镜片/准星局部消失（spec §3.3-① / §7.3-D）。
+        // 上游 ScopeLensRenderer.java:99-128：录制文字时字形烘焙仍可能上传纹理，
+        // 即使没有提交几何，也必须保存并还原 unit 0 的绑定及活动单元。
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         boolean scissorEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         if (scissorEnabled) {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -598,6 +605,9 @@ public final class ScopeLensRenderer {
                     modelView,
                     captureStencil));
         } finally {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+            GL13.glActiveTexture(previousActive);
             if (scissorEnabled) {
                 GL11.glEnable(GL11.GL_SCISSOR_TEST);
             }
@@ -829,6 +839,12 @@ public final class ScopeLensRenderer {
      */
     private static void drawLensWithStencil(Lens lens, int width, int height, int mainColorTexture) {
         CaptureStencil stencil = lens.captureStencil;
+        // 上游 ScopeLensRenderer.java:173-179：轮廓必须在 capture target 挂上主颜色之前准备。
+        ScopeLensContour.Lookup contour = lens.config.hasEdgeEffects()
+            ? ScopeLensContour.prepare(stencil.framebuffer, stencil.renderbuffer, lens.stencil, width, height,
+                lens.centerU - lens.radiusU, lens.centerV - lens.radiusV,
+                lens.centerU + lens.radiusU, lens.centerV + lens.radiusV)
+            : null;
         if (!stencilPathLogged) {
             stencilPathLogged = true;
             GunMod.LOGGER.debug(
@@ -843,10 +859,8 @@ public final class ScopeLensRenderer {
         int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         // 与上游 target.bindWrite(false) 同语义：读写 framebuffer 都指向 capture target，再把主颜色纹理挂上去。
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, stencil.framebuffer);
-        // r7 实机复核⑪：必须挂到 GL_FRAMEBUFFER（READ+DRAW 都挂），与上游 `_glFramebufferTexture2D(
-        // GL_FRAMEBUFFER, ...)` 一致。只挂 DRAW 时 READ 侧仍是 capture target 自己的颜色纹理，
-        // 紧接着的 glCopyTexSubImage2D（源 = READ 颜色附件、目标 = 同一张纹理）就变成自拷贝/未定义内容，
-        // 镜片 shader 采到的是残帧/垃圾 ⇒ 镜中出现「纯黑/单色/上一帧残影」（截图 g/h/i）。
+        // 与上游 _glFramebufferTexture2D(GL_FRAMEBUFFER, ...) 一致。附件属于 FBO 对象；
+        // READ/DRAW 指向同一对象时共享附件，绑定二者是为了保证后续 copy 的 READ 源也是此目标。
         GL30.glFramebufferTexture2D(
             GL30.GL_FRAMEBUFFER,
             GL30.GL_COLOR_ATTACHMENT0,
@@ -898,7 +912,7 @@ public final class ScopeLensRenderer {
                 probeLensPassStats(lens, snapshotOk);
             }
             // 上游 drawLens:224-271：镜片 surface 用 ProjMat/ModelViewMat（= capture 矩阵）画视空间圆。
-            drawLens(lens, width, height, snapshotTexture, true);
+            drawLens(lens, width, height, snapshotTexture, true, contour);
             // 只读观测：先测「镜片画完」（reticle 之前），再测「reticle 画完」（spec §8.1；不得触发兜底）。
             if (stableProbe) {
                 probeStencilLensAfterSurface(lens, width, height);
@@ -930,9 +944,8 @@ public final class ScopeLensRenderer {
      *
      * <p>
      * <b>前提</b>：调用方必须把主颜色纹理挂到 capture target 的 <b>GL_FRAMEBUFFER</b>（READ+DRAW 都挂，上游
-     * {@code _glFramebufferTexture2D(GL_FRAMEBUFFER, ...)} 即如此）。若只挂 DRAW，READ 侧仍是 capture target
-     * 自己的颜色纹理（= 本方法的拷贝目标 dummy），{@code glCopyTexSubImage2D} 就变成同一张纹理的自拷贝，
-     * 结果是未定义内容/残帧 ⇒ 镜片黑屏或单色（r7 实机复核⑪ 截图 g/h/i 的根因）。
+     * {@code _glFramebufferTexture2D(GL_FRAMEBUFFER, ...)} 即如此）。附件属于 FBO 对象而非绑定点；
+     * READ/DRAW 必须同时指向该对象，才能保证 copy 的读取源与刚挂上的主颜色一致。
      *
      * <p>
      * 注意 {@code glCopyTexSubImage2D} 读的是 <b>READ framebuffer 的颜色附件</b>（此时 = 主颜色纹理），写的是
@@ -1211,7 +1224,6 @@ public final class ScopeLensRenderer {
      */
     public static void close() {
         ScopeThermalRenderer.close();
-        ScopeLensContour.close();
         closeRequested = true;
         deletePending = true;
     }
@@ -1227,6 +1239,7 @@ public final class ScopeLensRenderer {
         deletePending = false;
         if (closeRequested) {
             closeRequested = false;
+            ScopeLensContour.close();
             beginFrame();
             destroyCopyTexture();
             for (CaptureStencil stencil : CAPTURE_STENCILS) {
@@ -1274,13 +1287,40 @@ public final class ScopeLensRenderer {
      * @param viewSpace     {@code true} = 上游视空间圆（stencil 路径）；{@code false} = 无 stencil 降级用 NDC 椭圆
      */
     private static void drawLens(Lens lens, int width, int height, int screenTexture, boolean viewSpace) {
+        drawLens(lens, width, height, screenTexture, viewSpace, null);
+    }
+
+    private static void drawLens(Lens lens, int width, int height, int screenTexture, boolean viewSpace,
+        @Nullable ScopeLensContour.Lookup contour) {
+        // 1.20 为每次 draw 设置独立 shader sampler；1.7.10 的下一次 draw 是固定管线准星。
+        // sampler 不能一直占用 unit 1（lightmap）/ unit 2，否则已启用的固定纹理单元会调制准星颜色。
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        int[] textures = new int[3];
+        for (int i = 0; i < textures.length; i++) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + i);
+            textures[i] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        }
+        try {
+            drawLensSurface(lens, width, height, screenTexture, viewSpace, contour);
+        } finally {
+            program.release();
+            for (int i = 0; i < textures.length; i++) {
+                GL13.glActiveTexture(GL13.GL_TEXTURE0 + i);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, textures[i]);
+            }
+            GL13.glActiveTexture(previousActive);
+        }
+    }
+
+    private static void drawLensSurface(Lens lens, int width, int height, int screenTexture, boolean viewSpace,
+        @Nullable ScopeLensContour.Lookup contour) {
         program.use();
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, screenTexture);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, ScopeThermalRenderer.textureOr(screenTexture, width, height));
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, screenTexture);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, contour == null ? screenTexture : contour.texture());
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         program.set1i("Sampler0", 0);
         program.set1i("Sampler1", 1);
@@ -1289,10 +1329,11 @@ public final class ScopeLensRenderer {
         program.set2f("ScreenSize", width, height);
         program.set2f("LensCenter", lens.centerU, lens.centerV);
         program.set2f("LensRadius", lens.radiusU, lens.radiusV);
-        // 轮廓通道不可用（原因见 ScopeLensContour），走上游的椭圆兜底分支。
-        program.set1i("ContourReady", 0);
-        program.set4f("ContourRect", 0.0F, 0.0F, 1.0F, 1.0F);
-        program.set2f("ContourSize", 1.0F, 1.0F);
+        program.set1i("ContourReady", contour == null ? 0 : 1);
+        program.set4f("ContourRect", contour == null ? 0 : contour.x(), contour == null ? 0 : contour.y(),
+            contour == null ? width : contour.width(), contour == null ? height : contour.height());
+        program.set2f("ContourSize", contour == null ? width : contour.mapWidth(),
+            contour == null ? height : contour.mapHeight());
         ScopeLensConfig config = lens.config;
         program.set1f("Distortion", config.getDistortion());
         program.set1f("Aberration", config.getAberration());
@@ -1349,7 +1390,7 @@ public final class ScopeLensRenderer {
             lensUniformLogged = true;
             GunMod.LOGGER.debug(
                 "TACZ: scope lens uniforms (stable ADS): ScreenSize=({},{}), LensCenter=({},{}), "
-                    + "LensRadius=({},{}), LensTint=({},{},{}), VisionMode={}, ThermalReady={}, ContourReady=0, "
+                    + "LensRadius=({},{}), LensTint=({},{},{}), VisionMode={}, ThermalReady={}, ContourReady={}, "
                     + "Distortion={}, Aberration={}, EdgeWidth={}, Vignette={}/{}, aim={}",
                 width,
                 height,
@@ -1362,6 +1403,7 @@ public final class ScopeLensRenderer {
                 fmt(1 + ((tint & 0xFF) / 255f - 1) * strength),
                 mode.ordinal(),
                 thermalReady,
+                contour == null ? 0 : 1,
                 fmt(config.getDistortion()),
                 fmt(config.getAberration()),
                 fmt(config.getEdgeWidth()),
@@ -1386,7 +1428,6 @@ public final class ScopeLensRenderer {
                 lens.radiusU * 2.0F,
                 lens.radiusV * 2.0F);
         }
-        program.release();
     }
 
     /**
@@ -1456,22 +1497,18 @@ public final class ScopeLensRenderer {
                 continue;
             }
             verticesTotal += vertices.vertexCount();
-            // 上游 target.bindWrite(false)：保证 RenderType setup 之后仍然画到 capture target（= 主画面）。
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, stencil.framebuffer);
-            GL30.glFramebufferTexture2D(
-                GL30.GL_FRAMEBUFFER,
-                GL30.GL_COLOR_ATTACHMENT0,
-                GL11.GL_TEXTURE_2D,
-                mainColorTexture,
-                0);
-            GL11.glEnable(GL11.GL_STENCIL_TEST);
-            GL11.glStencilFunc(GL11.GL_EQUAL, lens.stencil, 0xFF);
-            GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
             draw.type.setupRenderState();
             try {
+                // 上游 :197-201：材质 setup 之后重绑 target，不能让输出状态覆盖镜片的目标。
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, stencil.framebuffer);
+                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D, mainColorTexture, 0);
+                GL11.glEnable(GL11.GL_STENCIL_TEST);
+                GL11.glStencilFunc(GL11.GL_EQUAL, lens.stencil, 0xFF);
+                GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
                 GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
-                BufferUploader.draw(vertices);
+                drawReticleGeometry(vertices);
             } finally {
                 draw.type.clearRenderState();
             }
@@ -1527,6 +1564,43 @@ public final class ScopeLensRenderer {
         }
     }
 
+    /**
+     * 上游 ScopeLensRenderer.java:196-209 重放原材质，entity shader 会按捕获的 UV2 采 lightmap。
+     * 1.7.10 的镜片入口已在手部之后关闭 lightmap，而 mcshim RenderType 不会重新开启它；
+     * 只给带 UV2 的准星批次恢复原版 lightmap，避免普通准星和 illuminated 节点都变成同一亮度。
+     */
+    private static void drawReticleGeometry(BufferBuilder.RenderedBuffer vertices) {
+        int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        int matrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
+        GL13.glActiveTexture(OpenGlHelper.lightmapTexUnit);
+        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean enabled = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+        GL11.glMatrixMode(GL11.GL_TEXTURE);
+        GL11.glPushMatrix();
+        try {
+            if (vertices.format().hasLightmap()) {
+                Minecraft.getMinecraft().entityRenderer.enableLightmap(ClientTickHelper.getPartialTick());
+            } else {
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+            }
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            BufferUploader.draw(vertices);
+        } finally {
+            GL13.glActiveTexture(OpenGlHelper.lightmapTexUnit);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            if (enabled) {
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+            } else {
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+            }
+            GL11.glMatrixMode(GL11.GL_TEXTURE);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(matrixMode);
+            GL13.glActiveTexture(active);
+        }
+    }
+
     private static void ensureCopyTexture(int width, int height) {
         if (copyTexture >= 0 && copyTextureWidth == width && copyTextureHeight == height) {
             return;
@@ -1539,8 +1613,8 @@ public final class ScopeLensRenderer {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, copyTexture);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexImage2D(
             GL11.GL_TEXTURE_2D,
             0,
@@ -1986,7 +2060,8 @@ public final class ScopeLensRenderer {
             enqueueDeletion();
             // capture 发生在模型渲染中途，必须只动 unit 0 / renderbuffer 绑定并原样还原，
             // 否则会踩到 1.7.10 的 lightmap 单元（unit 1）或后续 renderbuffer 操作。
-            int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+            int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+            int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             int previousRenderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
             int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -2042,7 +2117,8 @@ public final class ScopeLensRenderer {
                 height = targetHeight;
                 return true;
             } finally {
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
                 GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, previousRenderbuffer);
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
                 GL13.glActiveTexture(activeTexture);
@@ -2121,6 +2197,7 @@ public final class ScopeLensRenderer {
         // 只会写 4 个分量；容量必须 >= 16，否则镜头渲染入口一捕获状态就抛 IllegalArgumentException。
         private final ByteBuffer colorMask = BufferUtils.createByteBuffer(16);
         private final FloatBuffer clearColor = BufferUtils.createFloatBuffer(16);
+        private final FloatBuffer currentColor = BufferUtils.createFloatBuffer(16);
         private final int program;
         private final int texture0;
         private final int texture1;
@@ -2131,11 +2208,20 @@ public final class ScopeLensRenderer {
         private final boolean depthMask;
         private final int depthFunc;
         private final boolean blend;
+        private final int blendSrc;
+        private final int blendDst;
+        private final int blendSrcAlpha;
+        private final int blendDstAlpha;
+        private final boolean dither;
+        private final boolean alphaTest;
+        private final int alphaFunc;
+        private final float alphaRef;
         private final boolean cull;
         private final boolean stencil;
         private final int stencilFunc;
         private final int stencilRef;
         private final int stencilValueMask;
+        private final int stencilWriteMask;
         private final int stencilFail;
         private final int stencilDepthFail;
         private final int stencilPass;
@@ -2154,6 +2240,7 @@ public final class ScopeLensRenderer {
             GL11.glGetInteger(GL11.GL_SCISSOR_BOX, scissorBox);
             GL11.glGetBoolean(GL11.GL_COLOR_WRITEMASK, colorMask);
             GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, clearColor);
+            GL11.glGetFloat(GL11.GL_CURRENT_COLOR, currentColor);
             this.program = GL11.glGetInteger(GL20_PROGRAM_BINDING);
             int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
             this.activeTexture = active;
@@ -2168,11 +2255,23 @@ public final class ScopeLensRenderer {
             this.depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             this.depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
             this.blend = GL11.glIsEnabled(GL11.GL_BLEND);
+            // 上游 ScopeLensRenderer.RenderState:444-447,496-497 保存/还原四个混合因子。
+            // 只恢复 GL_BLEND 开关会把准星的混合方式泄漏给随后的 overlay。
+            this.blendSrc = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+            this.blendDst = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+            this.blendSrcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+            this.blendDstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+            this.dither = GL11.glIsEnabled(GL11.GL_DITHER);
+            // 1.7.10 固定管线额外状态：轮廓 pass 的零 alpha 像素不能被 alpha test 丢弃。
+            this.alphaTest = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+            this.alphaFunc = GL11.glGetInteger(GL11.GL_ALPHA_TEST_FUNC);
+            this.alphaRef = GL11.glGetFloat(GL11.GL_ALPHA_TEST_REF);
             this.cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
             this.stencil = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
             this.stencilFunc = GL11.glGetInteger(GL11.GL_STENCIL_FUNC);
             this.stencilRef = GL11.glGetInteger(GL11.GL_STENCIL_REF);
             this.stencilValueMask = GL11.glGetInteger(GL11.GL_STENCIL_VALUE_MASK);
+            this.stencilWriteMask = GL11.glGetInteger(GL11.GL_STENCIL_WRITEMASK);
             this.stencilFail = GL11.glGetInteger(GL11.GL_STENCIL_FAIL);
             this.stencilDepthFail = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_FAIL);
             this.stencilPass = GL11.glGetInteger(GL11.GL_STENCIL_PASS_DEPTH_PASS);
@@ -2217,12 +2316,26 @@ public final class ScopeLensRenderer {
             } else {
                 GL11.glDisable(GL11.GL_BLEND);
             }
+            OpenGlHelper.glBlendFunc(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha);
+            if (dither) {
+                GL11.glEnable(GL11.GL_DITHER);
+            } else {
+                GL11.glDisable(GL11.GL_DITHER);
+            }
+            GL11.glAlphaFunc(alphaFunc, alphaRef);
+            if (alphaTest) {
+                GL11.glEnable(GL11.GL_ALPHA_TEST);
+            } else {
+                GL11.glDisable(GL11.GL_ALPHA_TEST);
+            }
+            GL11.glColor4f(currentColor.get(0), currentColor.get(1), currentColor.get(2), currentColor.get(3));
             if (cull) {
                 GL11.glEnable(GL11.GL_CULL_FACE);
             } else {
                 GL11.glDisable(GL11.GL_CULL_FACE);
             }
             GL11.glStencilFunc(stencilFunc, stencilRef, stencilValueMask);
+            GL11.glStencilMask(stencilWriteMask);
             GL11.glStencilOp(stencilFail, stencilDepthFail, stencilPass);
             if (stencil) {
                 GL11.glEnable(GL11.GL_STENCIL_TEST);

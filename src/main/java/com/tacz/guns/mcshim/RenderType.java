@@ -10,6 +10,7 @@ import net.minecraft.util.ResourceLocation;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 
 /**
  * 1.7.10 版的 {@code RenderType}：一个「<b>GL 状态包</b> + 顶点格式描述」。
@@ -599,6 +600,8 @@ public class RenderType {
         private boolean blend;
         private int blendSrc;
         private int blendDst;
+        private int blendSrcAlpha;
+        private int blendDstAlpha;
         private boolean lighting;
         private boolean polygonOffset;
         private float lineWidth;
@@ -616,8 +619,12 @@ public class RenderType {
             this.depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             this.alphaTest = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
             this.blend = GL11.glIsEnabled(GL11.GL_BLEND);
-            this.blendSrc = GL11.glGetInteger(GL11.GL_BLEND_SRC);
-            this.blendDst = GL11.glGetInteger(GL11.GL_BLEND_DST);
+            // 上游 ScopeLensRenderer.RenderState:444-447,496-497 同样保留独立 alpha 因子；
+            // 延迟准星的材质切换不能把 RGB 因子写回 alpha 通道。
+            this.blendSrc = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+            this.blendDst = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+            this.blendSrcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+            this.blendDstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
             this.lighting = GL11.glIsEnabled(GL11.GL_LIGHTING);
             this.polygonOffset = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
             this.lineWidth = GL11.glGetFloat(GL11.GL_LINE_WIDTH);
@@ -633,10 +640,10 @@ public class RenderType {
             toggle(GL11.GL_ALPHA_TEST, this.alphaTest);
             if (this.blend) {
                 GL11.glEnable(GL11.GL_BLEND);
-                OpenGlHelper.glBlendFunc(this.blendSrc, this.blendDst, this.blendSrc, this.blendDst);
             } else {
                 GL11.glDisable(GL11.GL_BLEND);
             }
+            OpenGlHelper.glBlendFunc(this.blendSrc, this.blendDst, this.blendSrcAlpha, this.blendDstAlpha);
             toggle(GL11.GL_LIGHTING, this.lighting);
             toggle(GL11.GL_POLYGON_OFFSET_FILL, this.polygonOffset);
             GL11.glLineWidth(this.lineWidth);

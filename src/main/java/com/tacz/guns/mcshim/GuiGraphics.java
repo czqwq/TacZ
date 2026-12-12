@@ -33,7 +33,7 @@ import org.lwjgl.opengl.GL12;
  * 行为差异：{@code setColor} 在 1.7.10 没有全局 tint（Tessellator 用逐顶点颜色）⇒ 颜色存字段里、在
  * {@link #blit}/{@link #fill} 里乘进顶点颜色（<b>文字不受影响</b>）；{@code drawString} 的 float 版本直接取整
  * （{@code FontRenderer} 只接受 int，需要缩放请配 {@code pose().scale(...)}）；{@code FormattedCharSequence} 不存在
- * ⇒ 改收 {@link IChatComponent}；{@code blitNineSliced} 的 10 参重载按「忽略切边、整图拉伸」降级、11 参按真九宫格；
+ * ⇒ 改收 {@link IChatComponent}；{@code blitNineSliced} 按上游的图集区域、固定边角和重复切片绘制；
  * {@code renderTooltip} 系列照抄 {@code GuiScreen#drawHoveringText} 的算法自实现（该方法 {@code protected}，mcshim
  * 包调不到）；{@code renderItem} 走 {@code RenderItem#renderItemAndEffectIntoGUI}（RenderItem.java:575），并自行保存/还原
  * {@code zLevel} + 切换 {@code enableGUIStandardItemLighting} 与 {@code GL_RESCALE_NORMAL}（1.20 由
@@ -310,126 +310,108 @@ public class GuiGraphics {
     }
 
     /**
-     * 对应 1.20 {@code GuiGraphics#blitNineSliced(ResourceLocation, int, int, int, int, int, int, int, int)}：
-     * 9 参数版本 {@code (texture, x, y, width, height, left, top, right, bottom)}，贴图尺寸按 256×256 假设。
+     * 上游 1.20.1 GuiGraphics.java:392-398 的两个简写重载：最后四参是源区域宽高和 UV 起点，
+     * 不是贴图尺寸；图集仍按 256×256 取样。GunSmithTableScreen.java:854 用 (96,107,112,19)
+     * 取材料面板边框，不能把整张按钮图集拉伸到空筛选提示页。
      */
-    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int left, int top,
-        int right, int bottom) {
-        blitNineSliced(texture, x, y, width, height, left, top, right, bottom, 256, 256);
+    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int sliceSize,
+        int uWidth, int vHeight, int uOffset, int vOffset) {
+        blitNineSliced(
+            texture, x, y, width, height, sliceSize, sliceSize, sliceSize, sliceSize,
+            uWidth, vHeight, uOffset, vOffset);
+    }
+
+    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int sliceWidth,
+        int sliceHeight, int uWidth, int vHeight, int uOffset, int vOffset) {
+        blitNineSliced(
+            texture, x, y, width, height, sliceWidth, sliceHeight, sliceWidth, sliceHeight,
+            uWidth, vHeight, uOffset, vOffset);
     }
 
     /**
-     * 10 参数版本。<b>降级点</b>：上游 2 个调用点（{@code GunSmithTableScreen} / {@code CreativePackFilters}）用它画
-     * 整块装饰底图，且参数比 1.20 的九宫格切边语义少一个 ⇒ 按「忽略切边、整图拉伸」实现。
+     * 对应上游 tmp/minecraft-src-1.20.1/src/main/java/net/minecraft/client/gui/GuiGraphics.java:400-431。
+     * 1.7.10 没有该绘图 API，通过 Tessellator 的 blit 组合固定边角和重复边/中心；保留上游
+     * 原尺寸、仅横向扩展、仅纵向扩展的分支，避免在不需要扩展的方向裁掉源图内容。
      */
     public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int left, int top,
-        int right, int bottom, int textureSize) {
-        // TODO(port): 上游用 1.20 的 blitNineSliced 十参重载做九宫格拉伸，1.7.10 侧参数语义缺失一项，
-        // 此处降级为整图拉伸；如后续需要精确九宫格请改用下方 11 参重载。
-        blit(texture, x, y, width, height, 0.0F, 0.0F, textureSize, textureSize, textureSize, textureSize);
-    }
-
-    /**
-     * 11 参数版本，真正的九宫格切分，对应 1.20
-     * {@code GuiGraphics#blitNineSliced(ResourceLocation, int, int, int, int, int, int, int, int, int, int)}。
-     *
-     * @param left          左切边像素
-     * @param top           上切边像素
-     * @param right         右切边像素
-     * @param bottom        下切边像素
-     * @param textureWidth  整张贴图宽
-     * @param textureHeight 整张贴图高
-     */
-    public void blitNineSliced(ResourceLocation texture, int x, int y, int width, int height, int left, int top,
-        int right, int bottom, int textureWidth, int textureHeight) {
-        if (left + right >= textureWidth || top + bottom >= textureHeight) {
-            // 源图比切边还小，退化成拉伸
-            blit(texture, x, y, width, height, 0.0F, 0.0F, textureWidth, textureHeight, textureWidth, textureHeight);
+        int right, int bottom, int uWidth, int vHeight, int uOffset, int vOffset) {
+        if (width <= 0 || height <= 0) {
             return;
         }
-        int innerSensorW = textureWidth - left - right;
-        int innerSensorH = textureHeight - top - bottom;
-        int innerW = Math.max(0, width - left - right);
-        int innerH = Math.max(0, height - top - bottom);
+        left = Math.min(left, width / 2);
+        right = Math.min(right, width / 2);
+        top = Math.min(top, height / 2);
+        bottom = Math.min(bottom, height / 2);
+        if (width == uWidth && height == vHeight) {
+            blit(texture, x, y, uOffset, vOffset, width, height);
+        } else if (height == vHeight) {
+            blit(texture, x, y, uOffset, vOffset, left, height);
+            blitRepeating(texture, x + left, y, width - right - left, height,
+                uOffset + left, vOffset, uWidth - right - left, vHeight);
+            blit(texture, x + width - right, y, uOffset + uWidth - right, vOffset, right, height);
+        } else if (width == uWidth) {
+            blit(texture, x, y, uOffset, vOffset, width, top);
+            blitRepeating(texture, x, y + top, width, height - bottom - top,
+                uOffset, vOffset + top, uWidth, vHeight - bottom - top);
+            blit(texture, x, y + height - bottom, uOffset, vOffset + vHeight - bottom, width, bottom);
+        } else {
+            int innerWidth = width - right - left;
+            int innerHeight = height - bottom - top;
+            int sourceInnerWidth = uWidth - right - left;
+            int sourceInnerHeight = vHeight - bottom - top;
+            blit(texture, x, y, uOffset, vOffset, left, top);
+            blitRepeating(texture, x + left, y, innerWidth, top,
+                uOffset + left, vOffset, sourceInnerWidth, top);
+            blit(texture, x + width - right, y, uOffset + uWidth - right, vOffset, right, top);
+            blit(texture, x, y + height - bottom, uOffset, vOffset + vHeight - bottom, left, bottom);
+            blitRepeating(texture, x + left, y + height - bottom, innerWidth, bottom,
+                uOffset + left, vOffset + vHeight - bottom, sourceInnerWidth, bottom);
+            blit(texture, x + width - right, y + height - bottom,
+                uOffset + uWidth - right, vOffset + vHeight - bottom, right, bottom);
+            blitRepeating(texture, x, y + top, left, innerHeight,
+                uOffset, vOffset + top, left, sourceInnerHeight);
+            blitRepeating(texture, x + left, y + top, innerWidth, innerHeight,
+                uOffset + left, vOffset + top, sourceInnerWidth, sourceInnerHeight);
+            blitRepeating(texture, x + width - right, y + top, right, innerHeight,
+                uOffset + uWidth - right, vOffset + top, right, sourceInnerHeight);
+        }
+    }
 
-        // 四角
-        blit(texture, x, y, left, top, 0.0F, 0.0F, left, top, textureWidth, textureHeight);
-        blit(
-            texture,
-            x + width - right,
-            y,
-            right,
-            top,
-            textureWidth - right,
-            0.0F,
-            right,
-            top,
-            textureWidth,
-            textureHeight);
-        blit(
-            texture,
-            x,
-            y + height - bottom,
-            left,
-            bottom,
-            0.0F,
-            textureHeight - bottom,
-            left,
-            bottom,
-            textureWidth,
-            textureHeight);
-        blit(
-            texture,
-            x + width - right,
-            y + height - bottom,
-            right,
-            bottom,
-            textureWidth - right,
-            textureHeight - bottom,
-            right,
-            bottom,
-            textureWidth,
-            textureHeight);
-        // 四边
-        blit(texture, x + left, y, innerW, top, left, 0.0F, innerSensorW, top, textureWidth, textureHeight);
-        blit(
-            texture,
-            x + left,
-            y + height - bottom,
-            innerW,
-            bottom,
-            left,
-            textureHeight - bottom,
-            innerSensorW,
-            bottom,
-            textureWidth,
-            textureHeight);
-        blit(texture, x, y + top, left, innerH, 0.0F, top, left, innerSensorH, textureWidth, textureHeight);
-        blit(
-            texture,
-            x + width - right,
-            y + top,
-            right,
-            innerH,
-            textureWidth - right,
-            top,
-            right,
-            innerSensorH,
-            textureWidth,
-            textureHeight);
-        // 中心
-        blit(
-            texture,
-            x + left,
-            y + top,
-            innerW,
-            innerH,
-            left,
-            top,
-            innerSensorW,
-            innerSensorH,
-            textureWidth,
-            textureHeight);
+    /**
+     * 上游 GuiGraphics.java:433-460 的平铺：以 Divisor.java:14-44 相同的余数分配方式均匀切片，
+     * 每片从源区域中央裁取，保持像素比例。1.7.10 没有 Divisor，直接在循环中分配余数。
+     */
+    public void blitRepeating(ResourceLocation texture, int x, int y, int width, int height, int uOffset,
+        int vOffset, int uWidth, int vHeight) {
+        if (width <= 0 || height <= 0 || uWidth <= 0 || vHeight <= 0) {
+            return;
+        }
+        int columns = (width - 1) / uWidth + 1;
+        int rows = (height - 1) / vHeight + 1;
+        int xRemainder = 0;
+        int drawX = x;
+        for (int column = 0; column < columns; column++) {
+            int tileWidth = width / columns;
+            xRemainder += width % columns;
+            if (xRemainder >= columns) {
+                xRemainder -= columns;
+                tileWidth++;
+            }
+            int yRemainder = 0;
+            int drawY = y;
+            for (int row = 0; row < rows; row++) {
+                int tileHeight = height / rows;
+                yRemainder += height % rows;
+                if (yRemainder >= rows) {
+                    yRemainder -= rows;
+                    tileHeight++;
+                }
+                blit(texture, drawX, drawY, uOffset + (uWidth - tileWidth) / 2,
+                    vOffset + (vHeight - tileHeight) / 2, tileWidth, tileHeight);
+                drawY += tileHeight;
+            }
+            drawX += tileWidth;
+        }
     }
 
     // ================================================================================================
